@@ -17,9 +17,9 @@
 
 目标分数从 500 开始，每关增加 150。消除 1 至 4 行分别得 100、300、500、800 分，并乘当前关卡等级。通关得一星，累计消除 5 行得两星，10 行得三星。
 
-## 安卓导出
+## Android 导出
 
-在 Godot 中添加 Android Export Preset，并设置 Android SDK、JDK 和发布密钥后即可导出 APK/AAB。Android 导出需要安装 Godot 对应版本的导出模板。
+项目包含 Android 导出预设 `Android`，包名为 `com.jim8523.blockexpedition`。使用 Godot 4.8 Stable 和匹配版本的导出模板，并在编辑器设置中配置 Android SDK 与 JDK 17，即可生成 APK。预设导出路径为 `build/block-expedition-debug.apk`。本地调试包使用调试签名；发布商店版本前需配置自己的发布密钥。
 
 ## 许可证
 
