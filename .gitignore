@@ -1,4 +1,6 @@
 .godot/
+android/
+build/
 .import/
 export.cfg
 *.keystore

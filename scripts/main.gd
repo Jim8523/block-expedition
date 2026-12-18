@@ -50,6 +50,9 @@ var current_save_available := false
 var pointer_start := Vector2.ZERO
 var pointer_active := false
 var pointer_button := false
+var last_hard_drop_msec := -1000
+var last_back_request_msec := -1000
+var piece_locking := false
 var audio_player: AudioStreamPlayer
 var audio_playback: AudioStreamGeneratorPlayback
 var audio_clock := 0.0
@@ -64,7 +67,9 @@ func _ready() -> void:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		_handle_back_request()
+	elif what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 		if page == "play":
 			page = "pause"
 			_save_progress(true)
@@ -95,16 +100,16 @@ func _input(event: InputEvent) -> void:
 		else:
 			_pointer_up(event.position)
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if OS.has_feature("mobile"):
+			return
 		if event.pressed:
 			_pointer_down(event.position)
 		else:
 			_pointer_up(event.position)
 	elif event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_ESCAPE:
-			if page == "play":
-				_pause_game()
-			elif page == "pause":
-				_resume_game()
+		if event.keycode == KEY_ESCAPE or event.keycode == KEY_BACK:
+			_handle_back_request()
+			get_viewport().set_input_as_handled()
 		elif page == "play":
 			match event.keycode:
 				KEY_LEFT: _move_piece(-1, 0)
@@ -307,16 +312,26 @@ func _rotate_piece() -> void:
 
 
 func _soft_drop() -> void:
+	if page != "play":
+		return
 	if not _move_piece(0, 1):
 		_lock_piece()
 
 
 func _hard_drop() -> void:
+	if page != "play":
+		return
+	var now := Time.get_ticks_msec()
+	if now - last_hard_drop_msec < 180:
+		return
+	last_hard_drop_msec = now
 	var distance := 0
-	while _move_piece(0, 1):
+	while distance < ROWS and _fits(current_shape, current_pos + Vector2i(0, 1)):
+		current_pos.y += 1
 		distance += 1
 	_lock_piece()
 	_play_sfx(150.0 + distance * 9.0, 0.12)
+	queue_redraw()
 
 
 func _hold_piece() -> void:
@@ -335,11 +350,15 @@ func _hold_piece() -> void:
 
 
 func _lock_piece() -> void:
+	if page != "play" or piece_locking:
+		return
+	piece_locking = true
 	for cell in current_shape:
 		var x: int = current_pos.x + cell.x
 		var y: int = current_pos.y + cell.y
 		if y < 0:
 			_finish_level(false)
+			piece_locking = false
 			return
 		board[y][x] = current_kind
 	var cleared := 0
@@ -381,6 +400,7 @@ func _lock_piece() -> void:
 		_finish_level(true)
 	else:
 		_spawn_next()
+	piece_locking = false
 
 
 func _finish_level(won: bool) -> void:
@@ -405,6 +425,21 @@ func _pause_game() -> void:
 	if page == "play":
 		page = "pause"
 		_save_progress(true)
+
+
+func _handle_back_request() -> void:
+	var now := Time.get_ticks_msec()
+	if now - last_back_request_msec < 300:
+		return
+	last_back_request_msec = now
+	match page:
+		"play": _pause_game()
+		"pause": _resume_game()
+		"confirm_retry": page = "pause"
+		"levels", "settings", "tutorial": page = "title"
+		"result": page = "levels"
+		"title": get_tree().quit()
+	queue_redraw()
 
 
 func _resume_game() -> void:
@@ -520,11 +555,17 @@ func _draw_title(size: Vector2) -> void:
 	_draw_text("30 个分数目标关卡", Rect2(48, size.y * 0.594, size.x - 96, 30), 21, Color("#dceaff"), HORIZONTAL_ALIGNMENT_CENTER)
 	_draw_text("离线畅玩  ·  本地保存  ·  无广告", Rect2(48, size.y * 0.63, size.x - 96, 28), 15, MUTED, HORIZONTAL_ALIGNMENT_CENTER)
 	if current_save_available:
-		_draw_button(Rect2(70, size.y * 0.72, size.x - 140, 62), "继续上次", "resume_saved", true)
-		_draw_button(Rect2(70, size.y * 0.80, size.x - 140, 54), "开始闯关", "start", false)
+		var saved_button_height := minf(54.0, size.y * 0.065)
+		var saved_first_y := size.y * 0.70
+		var saved_button_gap := 10.0
+		_draw_button(Rect2(70, saved_first_y, size.x - 140, saved_button_height), "继续上次", "resume_saved", true)
+		_draw_button(Rect2(70, saved_first_y + saved_button_height + saved_button_gap, size.x - 140, saved_button_height), "开始闯关", "start", false)
+		_draw_button(Rect2(70, saved_first_y + (saved_button_height + saved_button_gap) * 2, size.x - 140, saved_button_height), "设置", "settings", false)
 	else:
-		_draw_button(Rect2(70, size.y * 0.74, size.x - 140, 66), "开始闯关", "start", true)
-	_draw_button(Rect2(70, size.y * 0.83, size.x - 140, 52), "设置", "settings", false)
+		var title_button_height := minf(58.0, size.y * 0.07)
+		var title_first_y := size.y * 0.75
+		_draw_button(Rect2(70, title_first_y, size.x - 140, title_button_height), "开始闯关", "start", true)
+		_draw_button(Rect2(70, title_first_y + title_button_height + 12, size.x - 140, title_button_height), "设置", "settings", false)
 	_draw_text("第 %02d / 30 关已解锁" % unlocked_level, Rect2(0, size.y - 56, size.x, 28), 15, MUTED, HORIZONTAL_ALIGNMENT_CENTER)
 
 

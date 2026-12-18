@@ -5,6 +5,7 @@ config/name="方块远征"
 config/icon="res://icon.svg"
 config/description="一款霓虹科幻风格的 Android 方块闯关游戏。"
 run/main_scene="res://scenes/main.tscn"
+config/quit_on_go_back=false
 
 [display]
 window/size/viewport_width=540
