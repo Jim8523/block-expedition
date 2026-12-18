@@ -1,0 +1,23 @@
+config_version=5
+
+[application]
+config/name="方块远征"
+config/description="一款霓虹科幻风格的 Android 方块闯关游戏。"
+run/main_scene="res://scenes/main.tscn"
+
+[display]
+window/size/viewport_width=540
+window/size/viewport_height=960
+window/size/window_width_override=540
+window/size/window_height_override=960
+window/stretch/mode="canvas_items"
+window/handheld/orientation=1
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/default_filters/use_nearest_mipmap_filter=false
+environment/defaults/default_clear_color=Color(0.025, 0.035, 0.09, 1)
+
+[internationalization]
+locale/fallback="zh_CN"
