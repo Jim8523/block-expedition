@@ -26,3 +26,6 @@ environment/defaults/default_clear_color=Color(0.025, 0.035, 0.09, 1)
 [internationalization]
 locale/fallback="zh_CN"
 
+[editor_plugins]
+enabled=PackedStringArray("res://addons/AdmobPlugin/plugin.cfg", "res://addons/GodotGooglePlayBilling/plugin.cfg")
+

@@ -20,6 +20,7 @@ const PALETTE := [
 const BG := Color("#070b1d")
 const PANEL := Color("#111a35")
 const MUTED := Color("#99a8cb")
+const REMOVE_ADS_PRODUCT_ID := "block_expedition_remove_ads"
 
 var page := "title"
 var buttons := {}
@@ -47,6 +48,14 @@ var haptics_enabled := true
 var left_handed := false
 var tutorial_seen := false
 var current_save_available := false
+var remove_ads_purchased := false
+var remove_ads_product_available := false
+var monetization_message := "广告仅在每 3 关后展示一次。"
+var admob: Admob
+var billing_client: BillingClient
+var interstitial_loaded := false
+var interstitial_ad_id := ""
+var pending_ad_level := 0
 var pointer_start := Vector2.ZERO
 var pointer_active := false
 var pointer_button := false
@@ -64,6 +73,193 @@ func _ready() -> void:
 	_load_progress()
 	_new_board()
 	_start_music()
+	_setup_monetization()
+	queue_redraw()
+
+
+func _setup_monetization() -> void:
+	if OS.get_name() != "Android":
+		return
+	admob = get_node_or_null("Admob") as Admob
+	if admob != null:
+		admob.initialization_completed.connect(_on_ads_initialized)
+		admob.consent_info_updated.connect(_on_ads_consent_info_updated)
+		admob.consent_info_update_failed.connect(_on_ads_consent_info_failed)
+		admob.consent_form_loaded.connect(_on_ads_consent_form_loaded)
+		admob.consent_form_dismissed.connect(_on_ads_consent_form_dismissed)
+		admob.interstitial_ad_loaded.connect(_on_interstitial_loaded)
+		admob.interstitial_ad_failed_to_load.connect(_on_interstitial_failed_to_load)
+		admob.interstitial_ad_dismissed_full_screen_content.connect(_on_interstitial_dismissed)
+		admob.interstitial_ad_failed_to_show_full_screen_content.connect(_on_interstitial_failed_to_show)
+		admob.update_consent_info()
+	billing_client = BillingClient.new()
+	add_child(billing_client)
+	billing_client.connected.connect(_on_billing_connected)
+	billing_client.disconnected.connect(_on_billing_disconnected)
+	billing_client.connect_error.connect(_on_billing_connect_error)
+	billing_client.query_product_details_response.connect(_on_billing_product_details)
+	billing_client.query_purchases_response.connect(_on_billing_purchases)
+	billing_client.on_purchase_updated.connect(_on_billing_purchase_updated)
+	billing_client.acknowledge_purchase_response.connect(_on_billing_acknowledged)
+	billing_client.start_connection()
+
+
+func _on_ads_consent_info_updated() -> void:
+	if admob.is_consent_form_available():
+		admob.load_consent_form()
+	else:
+		admob.initialize()
+
+
+func _on_ads_consent_info_failed(_error_data: FormError) -> void:
+	monetization_message = "无法确认广告同意状态，暂不加载广告。"
+	queue_redraw()
+
+
+func _on_ads_consent_form_loaded() -> void:
+	admob.show_consent_form()
+
+
+func _on_ads_consent_form_dismissed(_error_data: FormError) -> void:
+	admob.initialize()
+
+
+func _on_ads_initialized(_status_data: InitializationStatus) -> void:
+	if not remove_ads_purchased:
+		admob.load_interstitial_ad()
+
+
+func _on_interstitial_loaded(ad_info: AdInfo, _response_info: ResponseInfo) -> void:
+	interstitial_ad_id = ad_info.get_ad_id()
+	interstitial_loaded = true
+
+
+func _on_interstitial_failed_to_load(_ad_info: AdInfo, _error_data: LoadAdError) -> void:
+	interstitial_loaded = false
+	interstitial_ad_id = ""
+
+
+func _on_interstitial_dismissed(_ad_info: AdInfo) -> void:
+	interstitial_loaded = false
+	interstitial_ad_id = ""
+	if pending_ad_level > 0:
+		var next_level := pending_ad_level
+		pending_ad_level = 0
+		_start_level(next_level)
+	if not remove_ads_purchased:
+		admob.load_interstitial_ad()
+
+
+func _on_interstitial_failed_to_show(_ad_info: AdInfo, _error_data: AdError) -> void:
+	interstitial_loaded = false
+	interstitial_ad_id = ""
+	if pending_ad_level > 0:
+		var next_level := pending_ad_level
+		pending_ad_level = 0
+		_start_level(next_level)
+	if not remove_ads_purchased:
+		admob.load_interstitial_ad()
+
+
+func _advance_to_next_level() -> void:
+	var next_level := mini(current_level + 1, unlocked_level)
+	if current_level % 3 == 0 and not remove_ads_purchased and interstitial_loaded and admob != null:
+		pending_ad_level = next_level
+		admob.show_interstitial_ad(interstitial_ad_id)
+	else:
+		_start_level(next_level)
+
+
+func _on_billing_connected() -> void:
+	billing_client.query_product_details(PackedStringArray([REMOVE_ADS_PRODUCT_ID]), BillingClient.ProductType.INAPP)
+	billing_client.query_purchases(BillingClient.ProductType.INAPP)
+
+
+func _on_billing_disconnected() -> void:
+	monetization_message = "Google Play 暂时不可用，可稍后重试。"
+
+
+func _on_billing_connect_error(_response_code: int, _debug_message: String) -> void:
+	monetization_message = "请通过 Google Play 安装后购买或恢复。"
+	queue_redraw()
+
+
+func _on_billing_product_details(response: Dictionary) -> void:
+	if int(response.get("response_code", -1)) == BillingClient.BillingResponseCode.OK:
+		remove_ads_product_available = not response.get("product_details", []).is_empty()
+		monetization_message = "可在 Google Play 查看价格并一次性购买。" if remove_ads_product_available else "去广告商品尚未在 Play Console 启用。"
+	else:
+		remove_ads_product_available = false
+		monetization_message = "去广告商品暂不可用，请稍后重试。"
+	queue_redraw()
+
+
+func _on_billing_purchases(response: Dictionary) -> void:
+	if int(response.get("response_code", -1)) != BillingClient.BillingResponseCode.OK:
+		return
+	var owned := false
+	for purchase in response.get("purchases", []):
+		if _is_remove_ads_purchase(purchase):
+			owned = true
+			_acknowledge_remove_ads(purchase)
+	_set_remove_ads_owned(owned)
+
+
+func _on_billing_purchase_updated(response: Dictionary) -> void:
+	if int(response.get("response_code", -1)) != BillingClient.BillingResponseCode.OK:
+		monetization_message = "购买未完成。"
+		queue_redraw()
+		return
+	for purchase in response.get("purchases", []):
+		if _is_remove_ads_purchase(purchase):
+			_set_remove_ads_owned(true)
+			_acknowledge_remove_ads(purchase)
+
+
+func _is_remove_ads_purchase(purchase: Dictionary) -> bool:
+	var purchased := int(purchase.get("purchase_state", -1)) == BillingClient.PurchaseState.PURCHASED
+	var owns_product: bool = REMOVE_ADS_PRODUCT_ID in purchase.get("product_ids", PackedStringArray())
+	return purchased and owns_product
+
+
+func _acknowledge_remove_ads(purchase: Dictionary) -> void:
+	if not bool(purchase.get("is_acknowledged", false)):
+		billing_client.acknowledge_purchase(str(purchase.get("purchase_token", "")))
+
+
+func _on_billing_acknowledged(response: Dictionary) -> void:
+	if int(response.get("response_code", -1)) != BillingClient.BillingResponseCode.OK:
+		monetization_message = "已解锁去广告；Google Play 正在确认订单。"
+	queue_redraw()
+
+
+func _set_remove_ads_owned(owned: bool) -> void:
+	remove_ads_purchased = owned
+	monetization_message = "已永久去除广告。" if owned else "广告仅在每 3 关后展示一次。"
+	if owned:
+		interstitial_loaded = false
+		interstitial_ad_id = ""
+	_save_progress(current_save_available)
+	queue_redraw()
+
+
+func _buy_remove_ads() -> void:
+	if billing_client == null or not billing_client.is_ready():
+		monetization_message = "请通过 Google Play 安装后购买。"
+	elif not remove_ads_product_available:
+		monetization_message = "去广告商品暂不可用，请稍后重试。"
+	else:
+		billing_client.purchase(REMOVE_ADS_PRODUCT_ID)
+		monetization_message = "已打开 Google Play 购买确认。"
+	queue_redraw()
+
+
+func _restore_remove_ads() -> void:
+	if billing_client == null or not billing_client.is_ready():
+		monetization_message = "请通过 Google Play 安装后恢复购买。"
+	else:
+		billing_client.query_purchases(BillingClient.ProductType.INAPP)
+		monetization_message = "正在检查 Google Play 购买记录。"
 	queue_redraw()
 
 
@@ -195,10 +391,13 @@ func _activate(action: String) -> void:
 				page = "confirm_retry"
 			else:
 				_start_level(current_level)
+		"exit_game": _exit_game()
 		"confirm_retry_yes": _start_level(current_level)
 		"confirm_retry_no": page = "play"; gravity_elapsed = 0.0
 		"level_list": page = "levels"
-		"next_level": _start_level(mini(current_level + 1, unlocked_level))
+		"next_level": _advance_to_next_level()
+		"buy_remove_ads": _buy_remove_ads()
+		"restore_remove_ads": _restore_remove_ads()
 		"toggle_music": music_enabled = not music_enabled; _set_music_enabled()
 		"toggle_sfx": sfx_enabled = not sfx_enabled
 		"toggle_haptics": haptics_enabled = not haptics_enabled
@@ -457,6 +656,11 @@ func _resume_game() -> void:
 		_save_progress(true)
 
 
+func _exit_game() -> void:
+	_save_progress(true)
+	get_tree().quit()
+
+
 func _goal_score() -> int:
 	return 5000 + (current_level - 1) * 15000
 
@@ -477,6 +681,7 @@ func _save_progress(in_game: bool) -> void:
 	config.set_value("settings", "haptics", haptics_enabled)
 	config.set_value("settings", "left_handed", left_handed)
 	config.set_value("settings", "tutorial_seen", tutorial_seen)
+	config.set_value("settings", "remove_ads", remove_ads_purchased)
 	config.set_value("session", "available", in_game)
 	if in_game:
 		config.set_value("session", "level", current_level)
@@ -508,6 +713,7 @@ func _load_progress() -> void:
 		haptics_enabled = bool(config.get_value("settings", "haptics", true))
 		left_handed = bool(config.get_value("settings", "left_handed", false))
 		tutorial_seen = bool(config.get_value("settings", "tutorial_seen", false))
+		remove_ads_purchased = bool(config.get_value("settings", "remove_ads", false))
 		current_save_available = bool(config.get_value("session", "available", false))
 
 
@@ -526,7 +732,7 @@ func _draw() -> void:
 		"title": _draw_title(size)
 		"levels": _draw_levels(size)
 		"play": _draw_game(size)
-		"pause": _draw_game(size); _draw_overlay(size, "已暂停", "休息一下，进度已保存。", [["继续", "continue"], ["重试", "retry"], ["关卡", "level_list"]])
+		"pause": _draw_game(size); _draw_overlay(size, "已暂停", "进度已保存，可继续或退出游戏。", [["继续", "continue"], ["重试", "retry"], ["关卡", "level_list"], ["退出游戏", "exit_game"]])
 		"confirm_retry": _draw_game(size); _draw_overlay(size, "重开本关？", "当前关卡的本局棋盘会重置。", [["确认重开", "confirm_retry_yes"], ["继续游戏", "confirm_retry_no"]])
 		"result": _draw_result(size)
 		"settings": _draw_settings(size)
@@ -561,7 +767,7 @@ func _draw_title(size: Vector2) -> void:
 	_draw_hero_piece(size)
 	_draw_panel(Rect2(42, size.y * 0.58, size.x - 84, 92), Color("#101a37"), Color("#3c79bc"))
 	_draw_text("30 个分数目标关卡", Rect2(48, size.y * 0.594, size.x - 96, 30), 21, Color("#dceaff"), HORIZONTAL_ALIGNMENT_CENTER)
-	_draw_text("离线畅玩  ·  本地保存  ·  无广告", Rect2(48, size.y * 0.63, size.x - 96, 28), 15, MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+	_draw_text("离线畅玩  ·  本地保存  ·  可一次性去广告", Rect2(48, size.y * 0.63, size.x - 96, 28), 15, MUTED, HORIZONTAL_ALIGNMENT_CENTER)
 	if current_save_available:
 		var saved_button_height := minf(54.0, size.y * 0.065)
 		var saved_first_y := size.y * 0.70
@@ -700,8 +906,9 @@ func _draw_result(size: Vector2) -> void:
 
 
 func _draw_overlay(size: Vector2, title: String, detail: String, options: Array) -> void:
-	var top := size.y * 0.30
-	_draw_panel(Rect2(32, top, size.x - 64, 320), Color("#111a35"), Color("#58dfff"))
+	var overlay_height := 170.0 + options.size() * 50.0
+	var top := (size.y - overlay_height) * 0.5
+	_draw_panel(Rect2(32, top, size.x - 64, overlay_height), Color("#111a35"), Color("#58dfff"))
 	_draw_text(title, Rect2(52, top + 30, size.x - 104, 56), 36, Color("#f2f6ff"), HORIZONTAL_ALIGNMENT_CENTER)
 	_draw_text(detail, Rect2(52, top + 92, size.x - 104, 42), 17, MUTED, HORIZONTAL_ALIGNMENT_CENTER)
 	for i in range(options.size()):
@@ -723,6 +930,10 @@ func _draw_settings(size: Vector2) -> void:
 		_draw_panel(toggle, Color("#267d98") if rows[i][2] else Color("#313b55"), Color("#6bccef"))
 		_draw_text("开" if rows[i][2] else "关", toggle, 15, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 		buttons[rows[i][1]] = rect
+	var purchase_label := "已购买 · 广告已移除" if remove_ads_purchased else "一次性付费去广告"
+	_draw_button(Rect2(44, 650, size.x - 88, 54), purchase_label, "owned_remove_ads" if remove_ads_purchased else "buy_remove_ads", true, 17)
+	_draw_button(Rect2(44, 718, size.x - 88, 48), "恢复购买", "restore_remove_ads", false, 16)
+	_draw_text(monetization_message, Rect2(30, 776, size.x - 60, 32), 13, MUTED, HORIZONTAL_ALIGNMENT_CENTER)
 	_draw_button(Rect2(80, size.y - 108, size.x - 160, 56), "返回首页", "back_title", false)
 
 

@@ -1,6 +1,7 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="1_game"]
+[ext_resource type="Script" path="res://addons/AdmobPlugin/Admob.gd" id="2_admob"]
 
 [node name="BlockExpedition" type="Control"]
 layout_mode = 3
@@ -10,3 +11,8 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1_game")
+
+[node name="Admob" type="Node" parent="."]
+script = ExtResource("2_admob")
+is_real = false
+android_debug_application_id = "ca-app-pub-3940256099942544~3347511713"
