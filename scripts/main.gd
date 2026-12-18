@@ -59,6 +59,7 @@ var audio_clock := 0.0
 
 
 func _ready() -> void:
+	_apply_android_fullscreen()
 	set_process(true)
 	_load_progress()
 	_new_board()
@@ -67,13 +68,20 @@ func _ready() -> void:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+	if what == NOTIFICATION_APPLICATION_RESUMED or what == NOTIFICATION_WM_WINDOW_FOCUS_IN:
+		_apply_android_fullscreen()
+	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		_handle_back_request()
 	elif what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
 		if page == "play":
 			page = "pause"
 			_save_progress(true)
 			queue_redraw()
+
+
+func _apply_android_fullscreen() -> void:
+	if OS.get_name() == "Android":
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 
 
 func _process(delta: float) -> void:
@@ -450,7 +458,7 @@ func _resume_game() -> void:
 
 
 func _goal_score() -> int:
-	return 500 + (current_level - 1) * 150
+	return 5000 + (current_level - 1) * 15000
 
 
 func _gravity_interval() -> float:
